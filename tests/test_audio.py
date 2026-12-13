@@ -4,6 +4,7 @@
 真实音频设备相关的用例在无声卡环境自动降级验证;不依赖 Tk。
 """
 import os
+import queue
 import shutil
 import sys
 import time
@@ -81,13 +82,18 @@ class TestToneCache:
 
 
 class TestAudioService:
-    def test_missing_file_reports_and_beeps(self, tmp_path):
-        svc = AudioService()
-        try:
-            svc.play("complete", str(tmp_path / "gone.wav"))
-            assert wait_until(lambda: any(c == "CUSTOM_SOUND_MISSING" for c, _ in svc.poll_errors()))
-        finally:
-            svc.shutdown()
+    def test_missing_file_reports_and_beeps(self, tmp_path, monkeypatch):
+        # Run one dispatch without the worker or the host's audio devices.
+        svc = AudioService.__new__(AudioService)
+        svc._errors = queue.Queue()
+        beeps = []
+        monkeypatch.setattr(svc, "_ensure_backend", lambda: None)
+        monkeypatch.setattr(svc, "_beep", lambda: beeps.append(True))
+
+        svc._dispatch("complete", str(tmp_path / "gone.wav"))
+
+        assert svc.poll_errors() == [("CUSTOM_SOUND_MISSING", "complete")]
+        assert beeps == [True]
 
     def test_plays_real_wav_without_error(self, tmp_path):
         cache = ToneCache(str(tmp_path))

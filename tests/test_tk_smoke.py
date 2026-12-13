@@ -16,7 +16,8 @@ sys.path.insert(0, REPO)
 
 import tkinter as tk  # noqa: E402
 import pomodoro_timer as entry  # noqa: E402
-from pomodoro.domain import Phase  # noqa: E402
+from pomodoro.controller import TICK_MS, REMINDER_RESTORE_MS  # noqa: E402
+from pomodoro.domain import Phase, NS_PER_SEC  # noqa: E402
 from pomodoro.settings import V2_FILENAME, defaults  # noqa: E402
 
 
@@ -178,18 +179,30 @@ class TestSoundPath:
 
 
 class TestIntervalReminder:
-    def test_reminder_status_and_restore(self, app):
+    def test_reminder_status_and_restore(self, app, monkeypatch):
         ctrl, view, _, _ = app
+        # 逐次触发调度回调，避免慢机器上的一次 update() 同时处理提醒和恢复。
+        now_ns = 0
+        pending = {}
+
+        def schedule(ms, callback):
+            pending[ms] = callback
+
+        monkeypatch.setattr(ctrl.clock, "now_ns", lambda: now_ns)
+        monkeypatch.setattr(ctrl.scheduler, "schedule", schedule)
+        monkeypatch.setattr(ctrl.audio, "play", lambda kind, path: None)
+
         view.interval_entry.delete(0, tk.END)
         view.interval_entry.insert(0, "1")
         view.time_entry.delete(0, tk.END)
         view.time_entry.insert(0, "5")
         view._start_pause()
-        # 直接把截止时间拨到 60 秒后(有效专注 1 分钟)
-        ctrl.state = ctrl.state.__class__(
-            **{**ctrl.state.__dict__,
-               "deadline_ns": time.monotonic_ns() + (5 * 60 - 60) * 1_000_000_000})
-        pump(view.root, 500)
-        assert "已专注" in view.status_label.cget("text")
-        pump(view.root, 1800)
+        assert view.status_label.cget("text") == "计时中..."
+
+        now_ns = 60 * NS_PER_SEC
+        pending.pop(TICK_MS)()
+        assert "已专注 1 分钟" in view.status_label.cget("text")
+
+        now_ns += REMINDER_RESTORE_MS * 1_000_000
+        pending.pop(REMINDER_RESTORE_MS)()
         assert view.status_label.cget("text") == "计时中..."
