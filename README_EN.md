@@ -19,6 +19,7 @@ A clean, modern Pomodoro desktop app built with Python + Tkinter, designed for W
 - 🎵 **Custom Sound**: Use your own MP3/WAV/OGG/FLAC files
 - 📊 **Progress Bar**: Visual countdown progress
 - 💾 **Auto-save Settings**: Remembers your preferences; corrupted configs self-heal to defaults
+- ☕ **Break Stages & Rounds**: Focus automatically flows into a short break (long break every 4th round), and breaks return to focus-ready; break lengths and long-break cadence are configurable (default 5 / 15 min, every 4 rounds), and only completed focus sessions count toward the daily total
 - 🍅 **Daily Focus Counter**: Tracks completed pomodoros per day, auto-resets at midnight
 - ⌨️ **Shortcuts**: Space to start/pause, ESC to reset (suppressed while typing in inputs)
 - 🎨 **Modern Dark UI**: Beautiful dark theme design
@@ -135,7 +136,10 @@ The app saves settings to `settings.v2.json` (schema version 2), under
   "timer": {
     "focus_minutes": 25,
     "interval_minutes": 3,
-    "interval_enabled": true
+    "interval_enabled": true,
+    "short_break_minutes": 5,
+    "long_break_minutes": 15,
+    "long_break_interval": 4
   },
   "audio": {
     "selection": "alarm",
@@ -150,6 +154,9 @@ The app saves settings to `settings.v2.json` (schema version 2), under
 | `timer.focus_minutes`     | Default countdown minutes (1-999)                    |
 | `timer.interval_minutes`  | Minutes between interval reminders (1-999)           |
 | `timer.interval_enabled`  | Enable/disable interval reminders                    |
+| `timer.short_break_minutes` | Short break length in minutes (1-999, default 5)  |
+| `timer.long_break_minutes`  | Long break length in minutes (1-999, default 15)  |
+| `timer.long_break_interval` | Rounds between long breaks (1-999, default 4)     |
 | `audio.selection`         | Stable ID: custom/ding/bell/alarm/chime/double_beep  |
 | `audio.custom_path`       | Full custom sound path (kept even if file is missing)|
 | `daily.date` / `daily.count` | Today's focus count (auto-resets at midnight)     |
@@ -281,7 +288,8 @@ This is common with PyInstaller. **Solution**: Add to whitelist or use code sign
 
 - **Architecture**: pure timer state machine (domain) → application controller → Tk view; system capabilities injected through ports. Timer rules are testable without a window or sound card
 - **Timer**: integer-nanosecond monotonic deadline; `after(200ms)` only wakes the loop, rounding happens at render time; pause samples exact remaining at click time — repeated pauses add zero drift; generation + session-id guards invalidate stale callbacks
-- **Interval reminders**: fire on integer multiples of effective focus time with index dedup; skipping nodes reminds only the latest; disabled periods advance the index without catch-up
+- **Interval reminders**: fire on integer multiples of effective focus time with index dedup; skipping nodes reminds only the latest; disabled periods advance the index without catch-up; never fired during breaks
+- **Break stages**: the pure state machine tracks FOCUS / SHORT_BREAK / LONG_BREAK and completed rounds; focus completion auto-starts a short break (long every Nth round), break completion returns to focus-ready; only completed focus sessions count toward the daily total
 - **Config Storage**: v2 JSON, atomic write + readback; idempotent v1 migration (original preserved) and rollback export; single-instance mutex
 - **Audio service**: one owner thread with a bounded priority queue (complete > interval > preview, preview dedup); pygame → winsound(WAV) → system beep degradation; mixer released only by the owner thread on shutdown
 - **Sound cache**: on-demand generation, WAV structure validation, atomic rebuild of corrupt files; unwritable cache skips synthesis instead of blocking startup

@@ -16,6 +16,7 @@
 - 🔄 **重置功能**：随时重置计时器
 - 🔊 **内置铃声**：提供 5 种内置提示音（叮声、钟声、闹钟、风铃、双响），无需额外下载
 - 🔔 **间隔提醒**：每隔 N 分钟播放"叮"声提醒，帮助保持专注（默认每 3 分钟）
+- ☕ **休息阶段与轮次**：专注完成后自动进入短休（每 4 轮长休），休息结束回到专注待开始；短休/长休时长与长休间隔可配置（默认 5 / 15 分钟、每 4 轮），只有专注完成计入今日专注
 - 🎵 **自定义铃声**：支持选择本地音频文件作为结束提示铃声（MP3/WAV/OGG/FLAC）
 - 📊 **进度条显示**：直观显示倒计时进度
 - 💾 **配置保存**：自动保存用户设置（时间、铃声、间隔提醒），损坏时自动回退默认值
@@ -162,7 +163,10 @@ python pomodoro_timer.py
   "timer": {
     "focus_minutes": 25,
     "interval_minutes": 3,
-    "interval_enabled": true
+    "interval_enabled": true,
+    "short_break_minutes": 5,
+    "long_break_minutes": 15,
+    "long_break_interval": 4
   },
   "audio": {
     "selection": "alarm",
@@ -177,6 +181,9 @@ python pomodoro_timer.py
 | `timer.focus_minutes`     | 默认倒计时分钟数（1-999）                   |
 | `timer.interval_minutes`  | 间隔提醒分钟数（1-999）                     |
 | `timer.interval_enabled`  | 是否启用间隔提醒                            |
+| `timer.short_break_minutes` | 短休时长分钟数（1-999，默认 5）           |
+| `timer.long_break_minutes` | 长休时长分钟数（1-999，默认 15）           |
+| `timer.long_break_interval` | 每完成多少轮专注进入一次长休（1-999，默认 4）|
 | `audio.selection`         | 稳定 ID：custom/ding/bell/alarm/chime/double_beep |
 | `audio.custom_path`       | 自定义铃声完整路径（丢失时临时用闹钟，不清除）|
 | `daily.date` / `daily.count` | 当日专注计数（跨天自动清零）             |
@@ -311,7 +318,8 @@ PomodoroTimer.exe
 
 - **架构**：纯计时状态机（domain）→ 应用控制器（controller）→ Tk 视图（tk_view），系统能力经接口（ports）注入；计时规则可无窗口/声卡测试
 - **计时机制**：整数纳秒单调时钟截止时间；`after(200ms)` 只负责唤醒，显示才取整；暂停按点击时刻取样精确余量，反复暂停零漂移；回调代号 + 会话 ID 防旧回调复活
-- **间隔提醒**：按有效专注时长整数倍触发，序号去重；一次跨过多个节点只提示最近一次；关闭期间推进序号不追补
+- **间隔提醒**：按有效专注时长整数倍触发，序号去重；一次跨过多个节点只提示最近一次；关闭期间推进序号不追补；休息阶段不触发提醒
+- **休息阶段**：纯状态机增加 FOCUS / SHORT_BREAK / LONG_BREAK 与已完成轮次；专注完成自动进入短休（每 N 轮长休），休息完成回到专注待开始；仅专注完成计入今日专注
 - **配置存储**：v2 JSON，原子写入 + 读回校验；v1 自动迁移（幂等、原件保留）与回退导出；单实例互斥
 - **音频服务**：单一工作线程拥有播放资源，有界优先级队列（完成 > 间隔 > 试听，试听去重）；pygame → winsound(WAV) → 系统提示音三级降级；关闭由资源所有者线程释放 mixer
 - **铃声缓存**：按需生成、WAV 结构校验、损坏原子重建；缓存不可写跳过合成不阻塞启动

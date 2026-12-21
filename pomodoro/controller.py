@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from .domain import (
-    Command, CommandType, Phase, TimerState, transition, set_interval_enabled,
+    Command, CommandType, Phase, Stage, TimerState, transition, set_interval_enabled,
     Started, DisplayChanged, IntervalReminder, Paused, Resumed, Completed, Reset,
+    DEFAULT_SHORT_BREAK_MINUTES, DEFAULT_LONG_BREAK_MINUTES, DEFAULT_LONG_BREAK_INTERVAL,
 )
 from .ports import Clock, Scheduler, SettingsStore, Audio
 from .settings import defaults as _config_defaults
@@ -26,10 +27,12 @@ class ViewModel:
     phase: Phase
     seconds: int
     progress: float
-    status: str            # 'ready' | 'running' | 'paused' | 'completed' | 'reminder'
+    status: str            # 'ready' | 'running' | 'paused' | 'completed' | 'reminder' | 'short_break' | 'long_break' | 'break_paused'
     reminder_minutes: int = 0
     daily_count: int = 0
     save_failed: bool = False
+    stage: Stage = Stage.FOCUS
+    completed_rounds: int = 0
 
 
 class Controller:
@@ -75,19 +78,40 @@ class Controller:
 
     # ---- 命令入口(按钮/快捷键都走这里) ----
 
-    def start(self, focus_minutes: int, interval_minutes: int) -> bool:
+    def start(self, focus_minutes: int, interval_minutes: int,
+              short_break_minutes: Optional[int] = None,
+              long_break_minutes: Optional[int] = None,
+              long_break_interval: Optional[int] = None) -> bool:
         if self._closed:
             return False
-        cmd = Command(CommandType.START, focus_minutes, interval_minutes,
-                      bool(self.config["timer"]["interval_enabled"]))
+        timer_cfg = self.config["timer"]
+        if short_break_minutes is None:
+            short_break_minutes = timer_cfg.get("short_break_minutes", DEFAULT_SHORT_BREAK_MINUTES)
+        if long_break_minutes is None:
+            long_break_minutes = timer_cfg.get("long_break_minutes", DEFAULT_LONG_BREAK_MINUTES)
+        if long_break_interval is None:
+            long_break_interval = timer_cfg.get(
+                "long_break_interval",
+                timer_cfg.get("long_break_every", DEFAULT_LONG_BREAK_INTERVAL),
+            )
+        cmd = Command(
+            CommandType.START, focus_minutes, interval_minutes,
+            bool(timer_cfg["interval_enabled"]),
+            short_break_minutes=short_break_minutes,
+            long_break_minutes=long_break_minutes,
+            long_break_interval=long_break_interval,
+        )
         new_state, events = transition(self.state, cmd, self.clock.now_ns())
         if new_state is self.state:
             return False  # 输入非法或状态不允许
         self.state = new_state
         self._roll_daily_count()
         self.default_minutes = focus_minutes
-        self.config["timer"]["focus_minutes"] = focus_minutes
-        self.config["timer"]["interval_minutes"] = interval_minutes
+        timer_cfg["focus_minutes"] = focus_minutes
+        timer_cfg["interval_minutes"] = interval_minutes
+        timer_cfg["short_break_minutes"] = short_break_minutes
+        timer_cfg["long_break_minutes"] = long_break_minutes
+        timer_cfg["long_break_interval"] = long_break_interval
         self._request_save()
         self._handle_events(events)
         self._reschedule_tick()
@@ -99,8 +123,12 @@ class Controller:
             return
         if self.state.phase is Phase.RUNNING:
             self._apply(Command(CommandType.PAUSE))
-            self._cancel_tick()
-            self._cancel_reminder_restore()
+            if self.state.phase is Phase.RUNNING:
+                # 到期时 PAUSE 已自动结算并进入休息,需要为休息重新调度刷新
+                self._reschedule_tick()
+            else:
+                self._cancel_tick()
+                self._cancel_reminder_restore()
         elif self.state.phase is Phase.PAUSED:
             self._apply(Command(CommandType.RESUME))
             self._reschedule_tick()
@@ -154,7 +182,7 @@ class Controller:
     def _handle_events(self, events):
         for event in events:
             if isinstance(event, Completed):
-                self._settle_completion(event.session_id)
+                self._settle_completion(event)
             elif isinstance(event, IntervalReminder):
                 self.audio.play("interval", self.resolve_ding_sound())
                 self._reminder_minutes = event.elapsed_minutes
@@ -170,18 +198,20 @@ class Controller:
                     lambda: self._restore_status(gen, sid),
                 )
 
-    def _settle_completion(self, session_id: int):
-        # 状态机已提交 COMPLETED 并标记 settled;这里只做编排,
-        # 绝不把"加一"推迟到弹窗返回之后
+    def _settle_completion(self, event: Completed):
+        # 状态机已提交完成并完成阶段切换;这里只做编排,
+        # 绝不把"加一"推迟到弹窗返回之后。只有专注完成计入今日专注。
+        session_id = event.session_id
         if session_id in self._settled_sessions:
             return
         self._settled_sessions.add(session_id)
         self._cancel_tick()
         self._cancel_reminder_restore()
-        self._roll_daily_count()
-        daily = self.config["daily"]
-        daily["count"] = daily.get("count", 0) + 1
-        self._request_save()
+        if event.stage is Stage.FOCUS:
+            self._roll_daily_count()
+            daily = self.config["daily"]
+            daily["count"] = daily.get("count", 0) + 1
+            self._request_save()
         self.audio.play("complete", self.resolve_end_sound())
         self._emit()
         self.show_completion_dialog()
@@ -203,9 +233,11 @@ class Controller:
             return
         self._apply(Command(CommandType.TICK))
         self._emit()
-        if self.state.phase is Phase.RUNNING:
+        if self.state.phase is Phase.RUNNING and gen == self._generation:
+            # 专注完成后自动进入休息会切换 session_id,下一次刷新必须绑定新会话
+            next_sid = self.state.session_id
             self._tick_handle = self.scheduler.schedule(
-                TICK_MS, lambda: self._on_tick(gen, session_id))
+                TICK_MS, lambda: self._on_tick(gen, next_sid))
 
     def _restore_status(self, gen: int, session_id: int):
         self._reminder_handle = None
@@ -258,10 +290,16 @@ class Controller:
 
     def _emit(self):
         phase = self.state.phase
+        stage = self.state.stage
         if phase is Phase.RUNNING:
-            status = self._status_override or "running"
+            if stage is Stage.SHORT_BREAK:
+                status = "short_break"
+            elif stage is Stage.LONG_BREAK:
+                status = "long_break"
+            else:
+                status = self._status_override or "running"
         elif phase is Phase.PAUSED:
-            status = "paused"
+            status = "paused" if stage is Stage.FOCUS else "break_paused"
         elif phase is Phase.COMPLETED:
             status = "completed"
         else:
@@ -277,4 +315,6 @@ class Controller:
             reminder_minutes=self._reminder_minutes,
             daily_count=self.config.get("daily", {}).get("count", 0),
             save_failed=self._save_failed,
+            stage=stage,
+            completed_rounds=self.state.completed_rounds,
         ))
