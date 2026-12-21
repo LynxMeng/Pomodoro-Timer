@@ -174,3 +174,40 @@ class TestStore:
         assert exported["completed_count"] == 5  # 快照,不相加
         backup = json.loads((tmp_path / (V1_FILENAME + ".bak")).read_text(encoding="utf-8"))
         assert backup == V1_SAMPLE
+
+class TestBreakSettings:
+    def test_defaults_include_break_config(self):
+        cfg = defaults(TODAY)
+        assert cfg["timer"]["short_break_minutes"] == 5
+        assert cfg["timer"]["long_break_minutes"] == 15
+        assert cfg["timer"]["long_break_interval"] == 4
+
+    def test_sanitize_break_config_and_invalid_fallback(self):
+        cfg = sanitize_v2({"timer": {
+            "short_break_minutes": 8,
+            "long_break_minutes": 20,
+            "long_break_interval": 6,
+        }}, TODAY)
+        assert cfg["timer"]["short_break_minutes"] == 8
+        assert cfg["timer"]["long_break_minutes"] == 20
+        assert cfg["timer"]["long_break_interval"] == 6
+
+        bad = sanitize_v2({"timer": {
+            "short_break_minutes": 0,
+            "long_break_minutes": True,
+            "long_break_interval": 1000,
+        }}, TODAY)
+        assert bad["timer"]["short_break_minutes"] == 5
+        assert bad["timer"]["long_break_minutes"] == 15
+        assert bad["timer"]["long_break_interval"] == 4
+
+    def test_accept_long_break_every_alias(self):
+        cfg = sanitize_v2({"timer": {"long_break_every": 3}}, TODAY)
+        assert cfg["timer"]["long_break_interval"] == 3
+
+    def test_v1_migration_uses_break_defaults_and_export_unchanged(self):
+        cfg = migrate_v1(V1_SAMPLE, TODAY)
+        assert cfg["timer"]["short_break_minutes"] == 5
+        assert cfg["timer"]["long_break_minutes"] == 15
+        assert cfg["timer"]["long_break_interval"] == 4
+        assert export_v1(cfg) == V1_SAMPLE

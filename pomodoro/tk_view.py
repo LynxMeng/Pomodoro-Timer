@@ -8,7 +8,7 @@ import os
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from .domain import Phase
+from .domain import Phase, Stage, NS_PER_SEC
 from .tones import DISPLAY_NAMES
 
 BG = "#2C3E50"
@@ -87,6 +87,29 @@ class TkView:
         self.interval_entry.pack(side="left", padx=5)
         self.interval_entry.insert(0, str(self.config["timer"]["interval_minutes"]))
         tk.Label(interval_frame, text="分钟提醒一次", font=("微软雅黑", 11), fg=FG, bg=BG).pack(side="left")
+
+        break_frame = tk.Frame(self.root, bg=BG)
+        break_frame.pack(pady=5, padx=30, fill="x")
+        tk.Label(break_frame, text="☕ 短休", font=("微软雅黑", 10), fg=FG, bg=BG).pack(side="left")
+        bscmd = (self.root.register(self._validate_minutes), "%P")
+        self.short_break_entry = tk.Entry(break_frame, font=("Consolas", 12), width=4,
+                                          justify="center", validate="key", validatecommand=bscmd)
+        self.short_break_entry.pack(side="left", padx=(5, 10))
+        self.short_break_entry.insert(0, str(self.config["timer"]["short_break_minutes"]))
+        tk.Label(break_frame, text="分钟  长休", font=("微软雅黑", 10), fg=FG, bg=BG).pack(side="left")
+        blcmd = (self.root.register(self._validate_minutes), "%P")
+        self.long_break_entry = tk.Entry(break_frame, font=("Consolas", 12), width=4,
+                                         justify="center", validate="key", validatecommand=blcmd)
+        self.long_break_entry.pack(side="left", padx=5)
+        self.long_break_entry.insert(0, str(self.config["timer"]["long_break_minutes"]))
+        tk.Label(break_frame, text="分钟  每", font=("微软雅黑", 10), fg=FG, bg=BG).pack(side="left")
+        becmd = (self.root.register(self._validate_minutes), "%P")
+        self.long_break_interval_entry = tk.Entry(break_frame, font=("Consolas", 12), width=4,
+                                                  justify="center", validate="key",
+                                                  validatecommand=becmd)
+        self.long_break_interval_entry.pack(side="left", padx=5)
+        self.long_break_interval_entry.insert(0, str(self.config["timer"]["long_break_interval"]))
+        tk.Label(break_frame, text="轮长休", font=("微软雅黑", 10), fg=FG, bg=BG).pack(side="left")
 
         top_frame = tk.Frame(self.root, bg=BG)
         top_frame.pack(pady=0, padx=30, fill="x")
@@ -206,7 +229,13 @@ class TkView:
                 messagebox.showwarning("输入错误", "请输入 1-999 之间的分钟数！", parent=self.root)
                 return
             interval = self._read_minutes(self.interval_entry, self.config["timer"]["interval_minutes"])
-            self.ctrl.start(minutes, interval)
+            short_break = self._read_minutes(
+                self.short_break_entry, self.config["timer"]["short_break_minutes"])
+            long_break = self._read_minutes(
+                self.long_break_entry, self.config["timer"]["long_break_minutes"])
+            long_every = self._read_minutes(
+                self.long_break_interval_entry, self.config["timer"]["long_break_interval"])
+            self.ctrl.start(minutes, interval, short_break, long_break, long_every)
         else:
             self.ctrl.pause_or_resume()
 
@@ -284,7 +313,17 @@ class TkView:
         running = vm.phase in (Phase.RUNNING, Phase.PAUSED)
         self._set_controls_running(running)
 
-        if vm.phase is Phase.RUNNING:
+        if vm.phase is Phase.RUNNING and vm.stage is Stage.SHORT_BREAK:
+            self.root.title(f"☕ {secs // 60:02d}:{secs % 60:02d} - 短休 - Pomodoro Timer")
+            self.start_btn.config(text="⏸ 暂停", bg="#F39C12")
+            self.status_label.config(
+                text=f"☕ 短休中...（已完成 {vm.completed_rounds} 轮）", fg="#27AE60")
+        elif vm.phase is Phase.RUNNING and vm.stage is Stage.LONG_BREAK:
+            self.root.title(f"🌿 {secs // 60:02d}:{secs % 60:02d} - 长休 - Pomodoro Timer")
+            self.start_btn.config(text="⏸ 暂停", bg="#F39C12")
+            self.status_label.config(
+                text=f"🌿 长休中...（已完成 {vm.completed_rounds} 轮）", fg="#27AE60")
+        elif vm.phase is Phase.RUNNING:
             self.root.title(f"🍅 {secs // 60:02d}:{secs % 60:02d} - Pomodoro Timer")
             self.start_btn.config(text="⏸ 暂停", bg="#F39C12")
             if vm.status == "reminder":
@@ -293,7 +332,10 @@ class TkView:
                 self.status_label.config(text="计时中...", fg="#E74C3C")
         elif vm.phase is Phase.PAUSED:
             self.start_btn.config(text="▶ 继续", bg="#27AE60")
-            self.status_label.config(text="已暂停", fg="#F39C12")
+            if vm.stage is Stage.FOCUS:
+                self.status_label.config(text="已暂停", fg="#F39C12")
+            else:
+                self.status_label.config(text="休息已暂停", fg="#F39C12")
         elif vm.phase is Phase.COMPLETED:
             self.start_btn.config(text="▶ 开始", bg="#27AE60")
             self.status_label.config(text="🎉 时间到！", fg="#27AE60")
@@ -311,8 +353,10 @@ class TkView:
 
     def _set_controls_running(self, running):
         state = "disabled" if running else "normal"
-        self.time_entry.config(state=state)
-        self.interval_entry.config(state=state)
+        for entry in (self.time_entry, self.interval_entry,
+                      self.short_break_entry, self.long_break_entry,
+                      self.long_break_interval_entry):
+            entry.config(state=state)
         for b in self.quick_buttons:
             b.config(state=state)
 
@@ -320,7 +364,22 @@ class TkView:
         if self.root.state() == "iconic":
             self.root.deiconify()
         self.root.attributes("-topmost", True)
+        state = self.ctrl.state
+        if state.stage is Stage.SHORT_BREAK:
+            minutes = max(1, round(state.total_ns / (60 * NS_PER_SEC)))
+            message = (
+                f"🍅 专注完成！\n\n已自动开始 {minutes} 分钟短休"
+                f"（已完成 {state.completed_rounds} 轮专注）。"
+            )
+        elif state.stage is Stage.LONG_BREAK:
+            minutes = max(1, round(state.total_ns / (60 * NS_PER_SEC)))
+            message = (
+                f"🍅 专注完成！\n\n已自动开始 {minutes} 分钟长休"
+                f"（已完成 {state.completed_rounds} 轮专注）。"
+            )
+        else:
+            message = "☕ 休息结束！\n\n准备好开始下一轮专注了吗？"
         try:
-            messagebox.showinfo("番茄钟", "🍅 时间到！\n\n休息一下吧！", parent=self.root)
+            messagebox.showinfo("番茄钟", message, parent=self.root)
         finally:
             self.root.attributes("-topmost", self.always_on_top_var.get())

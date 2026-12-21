@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from pomodoro.controller import Controller, ViewModel, TICK_MS  # noqa: E402
-from pomodoro.domain import Phase, NS_PER_SEC  # noqa: E402
+from pomodoro.domain import Phase, Stage, NS_PER_SEC  # noqa: E402
 
 SEC = NS_PER_SEC
 MIN = 60 * SEC
@@ -112,11 +112,13 @@ class TestNormalFlow:
         assert renders[-1].status == "running"
         clock.ns = 60 * SEC
         sched.fire_all()  # tick
-        assert ctrl.state.phase is Phase.COMPLETED
+        assert ctrl.state.phase is Phase.RUNNING
+        assert ctrl.state.stage is Stage.SHORT_BREAK
+        assert ctrl.state.completed_rounds == 1
         assert len(dialogs) == 1
         assert ("complete", "end.wav") in audio.plays
         assert settings.data["daily"]["count"] == 1
-        assert renders[-1].status == "completed"
+        assert renders[-1].status == "short_break"
 
     def test_invalid_start_returns_false(self):
         ctrl, *_ = make()
@@ -308,3 +310,108 @@ class TestIntervalThroughController:
         assert renders[-1].reminder_minutes == 3
         sched.fire_all()  # 1.5s 恢复回调
         assert renders[-1].status == "running"
+
+class TestBreakFlow:
+    def test_focus_completion_starts_break_and_break_does_not_count(self):
+        ctrl, clock, sched, settings, audio, renders, dialogs = make()
+        assert ctrl.start(1, 3)
+        clock.ns = 60 * SEC
+        sched.fire_all()
+        assert ctrl.state.phase is Phase.RUNNING
+        assert ctrl.state.stage is Stage.SHORT_BREAK
+        assert ctrl.state.total_ns == 5 * MIN
+        assert ctrl.state.completed_rounds == 1
+        assert settings.data["daily"]["count"] == 1
+        assert renders[-1].status == "short_break"
+        assert renders[-1].stage is Stage.SHORT_BREAK
+        assert renders[-1].completed_rounds == 1
+        assert len(dialogs) == 1
+        # 休息中不允许开始新一轮专注
+        assert not ctrl.start(2, 3)
+
+        clock.ns = ctrl.state.deadline_ns
+        sched.fire_all()
+        assert ctrl.state.phase is Phase.IDLE
+        assert ctrl.state.stage is Stage.FOCUS
+        assert ctrl.state.completed_rounds == 1
+        assert settings.data["daily"]["count"] == 1  # 休息完成不计数
+        assert renders[-1].status == "ready"
+        assert len(dialogs) == 2
+        assert sum(kind == "complete" for kind, _ in audio.plays) == 2
+
+    def test_configured_break_settings_and_long_break_cadence(self):
+        ctrl, clock, sched, settings, audio, renders, dialogs = make(
+            initial={"timer": {
+                "short_break_minutes": 2,
+                "long_break_minutes": 7,
+                "long_break_interval": 3,
+                "interval_minutes": 1,
+                "interval_enabled": True,
+            }})
+        for round_no in range(1, 7):
+            assert ctrl.start(1, 1)
+            clock.ns = ctrl.state.deadline_ns
+            sched.fire_all()
+            expected = Stage.LONG_BREAK if round_no % 3 == 0 else Stage.SHORT_BREAK
+            assert ctrl.state.phase is Phase.RUNNING
+            assert ctrl.state.stage is expected
+            assert ctrl.state.total_ns == (7 if expected is Stage.LONG_BREAK else 2) * MIN
+            assert ctrl.state.completed_rounds == round_no
+            assert settings.data["daily"]["count"] == round_no
+            assert renders[-1].status == (
+                "long_break" if expected is Stage.LONG_BREAK else "short_break")
+
+            clock.ns = ctrl.state.deadline_ns
+            sched.fire_all()
+            assert ctrl.state.phase is Phase.IDLE and ctrl.state.stage is Stage.FOCUS
+            assert settings.data["daily"]["count"] == round_no
+            assert renders[-1].status == "ready"
+
+    def test_break_stage_never_triggers_interval_reminder(self):
+        ctrl, clock, sched, settings, audio, renders, dialogs = make()
+        assert ctrl.start(5, 1)
+        clock.ns = 1 * MIN
+        sched.fire_all()
+        assert sum(kind == "interval" for kind, _ in audio.plays) == 1
+
+        clock.ns = 5 * MIN
+        sched.fire_all()
+        assert ctrl.state.phase is Phase.RUNNING
+        assert ctrl.state.stage is Stage.SHORT_BREAK
+        reminders = sum(kind == "interval" for kind, _ in audio.plays)
+
+        for minute in range(6, 11):
+            clock.ns = minute * MIN
+            sched.fire_all()
+            assert sum(kind == "interval" for kind, _ in audio.plays) == reminders
+        assert ctrl.state.phase is Phase.IDLE and ctrl.state.stage is Stage.FOCUS
+        assert settings.data["daily"]["count"] == 1
+
+    def test_pause_and_resume_during_break(self):
+        ctrl, clock, sched, *_ = make()
+        ctrl.start(1, 3)
+        clock.ns = 60 * SEC
+        sched.fire_all()
+        clock.ns = 120 * SEC
+        ctrl.pause_or_resume()
+        assert ctrl.state.phase is Phase.PAUSED
+        assert ctrl.state.stage is Stage.SHORT_BREAK
+        assert ctrl.state.remaining_ns == 4 * MIN
+        assert len(sched.pending) == 1  # 仅剩跨日检查,没有刷新回调
+        clock.ns = 300 * SEC
+        ctrl.pause_or_resume()
+        assert ctrl.state.phase is Phase.RUNNING
+        assert ctrl.state.stage is Stage.SHORT_BREAK
+
+    def test_pause_at_focus_expiry_auto_enters_break_and_keeps_tick(self):
+        ctrl, clock, sched, settings, audio, renders, dialogs = make()
+        ctrl.start(1, 3)
+        clock.ns = 60 * SEC
+        ctrl.pause_or_resume()  # PAUSE 恰好在到期时触发完成结算
+        assert ctrl.state.phase is Phase.RUNNING
+        assert ctrl.state.stage is Stage.SHORT_BREAK
+        assert settings.data["daily"]["count"] == 1
+        assert sched.pending  # 休息阶段仍需刷新回调
+        clock.ns = ctrl.state.deadline_ns
+        sched.fire_all()
+        assert ctrl.state.phase is Phase.IDLE and ctrl.state.stage is Stage.FOCUS

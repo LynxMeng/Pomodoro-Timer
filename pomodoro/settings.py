@@ -13,6 +13,12 @@ import tempfile
 from datetime import date
 from typing import Optional, Tuple
 
+from .domain import (
+    DEFAULT_SHORT_BREAK_MINUTES,
+    DEFAULT_LONG_BREAK_MINUTES,
+    DEFAULT_LONG_BREAK_INTERVAL,
+)
+
 SCHEMA_VERSION = 2
 V2_FILENAME = "settings.v2.json"
 V1_FILENAME = "pomodoro_config.json"
@@ -23,6 +29,9 @@ SOUND_INDEX = {name: idx for idx, name in SOUND_IDS.items()}
 
 DEFAULT_MINUTES = 25
 DEFAULT_INTERVAL = 3
+DEFAULT_SHORT_BREAK = DEFAULT_SHORT_BREAK_MINUTES
+DEFAULT_LONG_BREAK = DEFAULT_LONG_BREAK_MINUTES
+DEFAULT_LONG_BREAK_EVERY = DEFAULT_LONG_BREAK_INTERVAL
 
 
 def _clamp_int(value, default, lo, hi):
@@ -52,6 +61,9 @@ def defaults(today: Optional[str] = None) -> dict:
             "focus_minutes": DEFAULT_MINUTES,
             "interval_minutes": DEFAULT_INTERVAL,
             "interval_enabled": True,
+            "short_break_minutes": DEFAULT_SHORT_BREAK,
+            "long_break_minutes": DEFAULT_LONG_BREAK,
+            "long_break_interval": DEFAULT_LONG_BREAK_EVERY,
         },
         "audio": {"selection": "alarm", "custom_path": ""},
         "daily": {"date": today or date.today().isoformat(), "count": 0},
@@ -69,6 +81,16 @@ def sanitize_v2(raw: dict, today: Optional[str] = None) -> dict:
         cfg["timer"]["interval_minutes"] = _clamp_int(timer.get("interval_minutes"), DEFAULT_INTERVAL, 1, 999)
         if isinstance(timer.get("interval_enabled"), bool):
             cfg["timer"]["interval_enabled"] = timer["interval_enabled"]
+        cfg["timer"]["short_break_minutes"] = _clamp_int(
+            timer.get("short_break_minutes"), DEFAULT_SHORT_BREAK, 1, 999)
+        cfg["timer"]["long_break_minutes"] = _clamp_int(
+            timer.get("long_break_minutes"), DEFAULT_LONG_BREAK, 1, 999)
+        long_break_raw = timer.get(
+            "long_break_interval",
+            timer.get("long_break_every", DEFAULT_LONG_BREAK_EVERY),
+        )
+        cfg["timer"]["long_break_interval"] = _clamp_int(
+            long_break_raw, DEFAULT_LONG_BREAK_EVERY, 1, 999)
     audio = raw.get("audio") or {}
     if isinstance(audio, dict):
         sel = audio.get("selection")
