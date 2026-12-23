@@ -161,6 +161,28 @@ class TestAudioService:
             kinds.append(svc._inbox.get_nowait()[2])
         assert "complete" in kinds and kinds.count("interval") == 15
 
+    def test_queue_full_rejection_preserves_queued_items(self):
+        # 低/同优先级请求被拒绝时,已排队项必须完整保留,不能静默丢弃最低优先级项
+        import queue as _q
+        for queued_kind, queued_prio, new_kind in (
+            ("interval", 1, "preview"),   # 低优先级被拒绝
+            ("complete", 0, "complete"),  # 同优先级被拒绝
+        ):
+            svc = AudioService.__new__(AudioService)
+            svc._inbox = _q.PriorityQueue(maxsize=16)
+            svc._errors = _q.Queue()
+            svc._seq = 16
+            svc._accepting = True
+            for i in range(16):
+                svc._inbox.put_nowait((queued_prio, i + 1, queued_kind, "ding.wav"))
+            svc.play(new_kind, "alarm.wav")
+            items = []
+            while not svc._inbox.empty():
+                items.append(svc._inbox.get_nowait())
+            assert len(items) == 16
+            assert all(item[2] == queued_kind for item in items)
+            assert svc.poll_errors() == [("AUDIO_QUEUE_FULL", new_kind)]
+
     def test_shutdown_when_queue_full_thread_exits(self, tmp_path):
         import threading
         cache = ToneCache(str(tmp_path))
