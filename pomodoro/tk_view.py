@@ -163,6 +163,12 @@ class TkView:
         self.reset_btn.pack(side="left", padx=10)
 
     def _build_backend_label(self):
+        self.backend_label = tk.Label(self.root, text="", font=("微软雅黑", 9), fg=MUTED, bg=BG)
+        self.backend_label.pack(side="bottom", pady=10)
+        self._backend_refresh_id = None
+        self._refresh_backend_label()
+
+    def _refresh_backend_label(self):
         backend = getattr(self.ctrl.audio, "backend", "none")
         if backend == "pygame":
             text, color = "音频引擎: pygame", "#27AE60"
@@ -170,8 +176,10 @@ class TkView:
             text, color = "音频引擎: winsound（建议安装 pygame 获得更好体验）", "#F39C12"
         else:
             text, color = "音频引擎: 待初始化", "#95A5A6"
-        self.backend_label = tk.Label(self.root, text=text, font=("微软雅黑", 9), fg=color, bg=BG)
-        self.backend_label.pack(side="bottom", pady=10)
+        self.backend_label.config(text=text, fg=color)
+        self._backend_refresh_id = None
+        if backend == "none":
+            self._backend_refresh_id = self.root.after(500, self._refresh_backend_label)
 
     def center(self):
         self.root.update_idletasks()
