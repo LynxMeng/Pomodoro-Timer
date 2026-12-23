@@ -75,6 +75,9 @@ class AudioService:
             except queue.Empty:
                 pass
             evict = worst is not None and item[0] < worst[0]
+            if not evict and worst is not None:
+                # 未淘汰:最低优先级项仍须放回,只拒绝新请求,不能静默丢弃已排队项
+                kept.append(worst)
             for old in kept:
                 try:
                     self._inbox.put_nowait(old)
