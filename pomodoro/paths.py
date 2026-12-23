@@ -6,6 +6,7 @@ M4 起默认使用当前用户的 PomodoroTimer 目录;程序目录存在旧配�
 """
 import os
 import sys
+import tempfile
 
 APP_NAME = "PomodoroTimer"
 PORTABLE_FLAG = "pomodoro_portable.flag"
@@ -28,10 +29,8 @@ def dir_writable(directory: str) -> bool:
     """实际写临时文件探测可写性(os.access 在 Windows ACL 下不可靠)"""
     try:
         os.makedirs(directory, exist_ok=True)
-        probe = os.path.join(directory, ".write_test")
-        with open(probe, "w"):
+        with tempfile.NamedTemporaryFile(prefix=".write_test_", dir=directory):
             pass
-        os.remove(probe)
         return True
     except OSError:
         return False

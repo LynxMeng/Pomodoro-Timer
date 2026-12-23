@@ -52,6 +52,12 @@ class TestAssembly:
         assert view.timer_label.cget("text") == "25:00"
         assert view.time_entry.get() == "25"
 
+    def test_backend_label_refreshes_after_initialization(self, app):
+        ctrl, view, _, _ = app
+        ctrl.audio.service.backend = "pygame"
+        pump(view.root, 600)
+        assert view.backend_label.cget("text") == "音频引擎: pygame"
+
     def test_configured_minutes_respected(self, tmp_path, monkeypatch):
         monkeypatch.setattr(entry.paths, "data_dir", lambda: str(tmp_path))
         monkeypatch.setattr(entry.paths, "app_dir", lambda: str(tmp_path / "app"))

@@ -261,6 +261,21 @@ class TestDailyCount:
         sched.fire_all()
         assert not any(kind == "interval" for kind, _ in audio.plays)
 
+    def test_disabled_interval_crossed_before_next_tick_is_not_replayed(self):
+        ctrl, clock, sched, _, audio, _, _ = make()
+        assert ctrl.start(25, 3)
+        clock.ns = 2 * MIN + 59 * SEC
+        ctrl.set_interval_enabled(False)
+        clock.ns = 3 * MIN + SEC
+        ctrl.set_interval_enabled(True)
+        sched.fire_all()
+        assert ctrl.state.last_interval_index == 1
+        assert not any(kind == "interval" for kind, _ in audio.plays)
+
+        clock.ns = 6 * MIN
+        sched.fire_all()
+        assert ("interval", "ding.wav") in audio.plays
+
 
 class TestSaveFailure:
     def test_save_failure_visible_in_viewmodel(self):

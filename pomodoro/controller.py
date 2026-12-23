@@ -122,7 +122,7 @@ class Controller:
     def set_interval_enabled(self, enabled: bool):
         if self._closed:
             return
-        self.state = set_interval_enabled(self.state, enabled)
+        self.state = set_interval_enabled(self.state, enabled, self.clock.now_ns())
         self.config["timer"]["interval_enabled"] = enabled
         self._request_save()
 

@@ -197,7 +197,7 @@ class TestIntervalReminders:
         s, ev = tick(s, 10 * MIN)
         assert not any(isinstance(e, IntervalReminder) for e in ev)
         assert s.last_interval_index == 3
-        s = set_interval_enabled(s, True)
+        s = set_interval_enabled(s, True, 11 * MIN)
         s, ev = tick(s, 11 * MIN)
         assert not any(isinstance(e, IntervalReminder) for e in ev)  # 不追补
         s, ev = tick(s, 12 * MIN)

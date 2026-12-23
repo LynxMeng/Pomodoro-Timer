@@ -22,7 +22,7 @@ jobs:
         # 3.10 上锁定版本的 pygame-ce wheel 同样可用;若失败回退最新兼容版
         continue-on-error: false
       - name: Run logic tests
-        run: python -m pytest tests/test_timer.py tests/test_controller.py tests/test_settings.py tests/test_audio.py -q
+        run: python -m pytest tests/test_timer.py tests/test_controller.py tests/test_settings.py tests/test_audio.py tests/test_paths.py -q
 
   tk-smoke-and-build:
     # Windows 真机 Tk 冒烟 + PyInstaller 打包验证

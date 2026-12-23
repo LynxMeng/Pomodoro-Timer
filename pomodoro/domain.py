@@ -211,6 +211,20 @@ def _settle(state: TimerState) -> TimerState:
     )
 
 
-def set_interval_enabled(state: TimerState, enabled: bool) -> TimerState:
-    """运行/暂停中允许修改提醒开关(不影响本轮时长与间隔长度)"""
-    return replace(state, interval_enabled=enabled)
+def set_interval_enabled(state: TimerState, enabled: bool,
+                         now_ns: int) -> TimerState:
+    """切换提醒开关,并跳过切换前已经跨过的提醒节点。"""
+    if enabled == state.interval_enabled:
+        return state
+    new_state = replace(state, interval_enabled=enabled)
+    if state.interval_ns <= 0:
+        return new_state
+    if state.phase is Phase.RUNNING:
+        elapsed_ns = state.total_ns - _running_remaining(state, now_ns)
+    elif state.phase is Phase.PAUSED:
+        elapsed_ns = state.total_ns - state.remaining_ns
+    else:
+        return new_state
+    elapsed_ns = max(0, min(state.total_ns, elapsed_ns))
+    index = elapsed_ns // state.interval_ns
+    return replace(new_state, last_interval_index=max(state.last_interval_index, index))
