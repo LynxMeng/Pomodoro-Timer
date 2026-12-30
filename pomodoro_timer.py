@@ -18,6 +18,7 @@ import os
 import sys
 import time
 from datetime import date
+from typing import Optional
 
 import tkinter as tk
 
@@ -38,7 +39,7 @@ class SystemClock:
         return date.today().isoformat()
 
 
-class _AudioPort:
+class AudioPort:
     """把 AudioService 适配成 ports.Audio,并解析铃声路径"""
 
     def __init__(self, service: AudioService, tone_cache: ToneCache, config: dict):
@@ -50,7 +51,8 @@ class _AudioPort:
     def backend(self):
         return self.service.backend
 
-    def _resolve(self, kind):
+    def resolve(self, kind: str) -> Optional[str]:
+        """间隔提醒固定用 ding,完成和试听使用当前配置的铃声。"""
         if kind == "interval":
             return self.tone_cache.path_for("ding")
         sel = self.config["audio"]["selection"]
@@ -61,11 +63,16 @@ class _AudioPort:
             return self.tone_cache.path_for("alarm")
         return self.tone_cache.path_for(sel)
 
+    _resolve = resolve  # 兼容旧入口
+
     def play(self, kind, path=None):
-        self.service.play(kind, path if path is not None else self._resolve(kind))
+        self.service.play(kind, path if path is not None else self.resolve(kind))
 
     def shutdown(self):
         self.service.shutdown()
+
+
+_AudioPort = AudioPort  # 兼容旧入口
 
 
 def _setup_dpi():
@@ -111,7 +118,7 @@ def build_app(root):
     sounds_dir = os.path.join(data_dir, "sounds") if data_dir else ""
     tone_cache = ToneCache(sounds_dir)
     audio_service = AudioService()
-    audio_port = _AudioPort(audio_service, tone_cache, config)
+    audio_port = AudioPort(audio_service, tone_cache, config)
 
     scheduler = TkScheduler(root)
     holder = {}
@@ -131,16 +138,16 @@ def build_app(root):
         audio=audio_port,
         render=render,
         show_completion_dialog=dialog,
-        resolve_end_sound=lambda: audio_port._resolve("complete"),
-        resolve_ding_sound=lambda: tone_cache.path_for("ding"),
+        resolve_end_sound=lambda: audio_port.resolve("complete"),
+        resolve_ding_sound=lambda: audio_port.resolve("interval"),
     )
     # 单一权威配置对象:控制器加载后的 config 供音频端口与视图共享,
     # 避免多次 load() 产生副本导致选择/路径修改互相不可见
     audio_port.config = ctrl.config
     view = TkView(root, ctrl, ctrl.config, tone_cache.list_sounds())
     holder["view"] = view
-    view.render_current = lambda: ctrl._emit()
-    ctrl._emit()
+    view.render_current = ctrl.refresh
+    ctrl.refresh()
     return ctrl, view
 
 

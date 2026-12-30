@@ -75,6 +75,11 @@ class Controller:
 
     # ---- 命令入口(按钮/快捷键都走这里) ----
 
+    def refresh(self) -> None:
+        """用当前状态重绘视图,不推进计时或重新调度。"""
+        if not self._closed:
+            self._emit()
+
     def start(self, focus_minutes: int, interval_minutes: int) -> bool:
         if self._closed:
             return False

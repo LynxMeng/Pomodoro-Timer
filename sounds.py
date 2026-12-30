@@ -1,7 +1,8 @@
 """
-内置铃声兼容层
-==============
-实现已迁入 pomodoro/tones.py;本模块保留旧 API 供外部脚本使用。
+内置铃声兼容层（已弃用 / deprecated）
+====================================
+本模块保留旧 API 供外部脚本使用。新代码请使用 pomodoro.tones.ToneCache，
+通过 list_sounds() 获取铃声 ID 与名称，再用 path_for(sound_id) 取得文件路径。
 """
 
 import os

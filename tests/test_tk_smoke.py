@@ -47,6 +47,32 @@ def pump(root, ms):
 
 
 class TestAssembly:
+    def test_public_callbacks_without_devices(self, tmp_path, monkeypatch):
+        from unittest.mock import Mock
+
+        monkeypatch.setattr(entry.paths, "data_dir", lambda: str(tmp_path))
+        monkeypatch.setattr(entry.paths, "app_dir", lambda: str(tmp_path))
+        monkeypatch.setattr(entry, "AudioService", Mock)
+        monkeypatch.setattr(entry, "TkView", lambda *args: Mock())
+        ctrl, view = entry.build_app(Mock())
+        try:
+            view.render.assert_called_once()
+            ctrl.set_default_minutes(42)
+            view.render_current()
+            assert view.render.call_args.args[0].seconds == 42 * 60
+
+            monkeypatch.setattr(ctrl.audio.tone_cache, "path_for", lambda sid: sid + ".wav")
+            ctrl.config["audio"]["selection"] = "bell"
+            resolve = Mock(wraps=ctrl.audio.resolve)
+            monkeypatch.setattr(ctrl.audio, "resolve", resolve)
+            ctrl.preview()
+            resolve.assert_called_once_with("complete")
+            ctrl.audio.service.play.assert_called_once_with("preview", "bell.wav")
+            assert ctrl.resolve_ding_sound() == "ding.wav"
+            resolve.assert_called_with("interval")
+        finally:
+            ctrl.close()
+
     def test_initial_display_follows_config(self, app):
         ctrl, view, _, _ = app
         assert view.timer_label.cget("text") == "25:00"
