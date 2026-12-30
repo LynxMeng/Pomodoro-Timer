@@ -106,6 +106,20 @@ def make(initial=None, fail=False):
 
 
 class TestNormalFlow:
+    def test_refresh_only_renders_until_close(self):
+        ctrl, _, sched, settings, audio, renders, dialogs = make()
+        handles = sched.tick_handles()
+        renders.clear()
+        ctrl.set_default_minutes(42)
+        ctrl.refresh()
+        assert [vm.seconds for vm in renders] == [42 * 60]
+        assert sched.tick_handles() == handles
+        assert not settings.saves and not audio.plays and not dialogs
+
+        ctrl.close()
+        ctrl.refresh()
+        assert len(renders) == 1
+
     def test_start_tick_complete_sequence(self):
         ctrl, clock, sched, settings, audio, renders, dialogs = make()
         assert ctrl.start(1, 3)
